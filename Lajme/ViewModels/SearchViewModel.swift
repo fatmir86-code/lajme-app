@@ -33,7 +33,7 @@ final class SearchViewModel {
             do {
                 let response = try await api.searchArticles(query: trimmed)
                 guard !Task.isCancelled else { return }
-                results = response.articles
+                results = Article.groupedByStory(response.articles)
             } catch {
                 guard !Task.isCancelled else { return }
                 results = []

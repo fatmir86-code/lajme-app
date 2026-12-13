@@ -8,33 +8,35 @@ struct CategoryTabView: View {
     var body: some View {
         ScrollViewReader { proxy in
             ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 20) {
+                HStack(spacing: 8) {
                     ForEach(categories) { category in
                         Button {
                             onSelect(category.slug)
                         } label: {
-                            VStack(spacing: 6) {
-                                Text(category.name)
-                                    .font(.system(size: 18, weight: selectedSlug == category.slug ? .bold : .medium))
-                                    .foregroundStyle(
-                                        selectedSlug == category.slug
-                                            ? Color.primary
-                                            : Color(.tertiaryLabel)
-                                    )
-
-                                // Underline indicator
-                                Rectangle()
-                                    .fill(selectedSlug == category.slug ? Color.primary : Color.clear)
-                                    .frame(height: 2)
-                            }
-                            .animation(.easeInOut(duration: 0.2), value: selectedSlug)
+                            Text(category.name)
+                                .font(.system(size: 13, weight: selectedSlug == category.slug ? .bold : .medium))
+                                .foregroundStyle(
+                                    selectedSlug == category.slug
+                                        ? Color.appBackground
+                                        : Color.textSecondary
+                                )
+                                .padding(.horizontal, 14)
+                                .padding(.vertical, 8)
+                                .background(
+                                    Capsule()
+                                        .fill(selectedSlug == category.slug
+                                              ? Color.textPrimary
+                                              : Color.secondarySurface)
+                                )
+                                .animation(.easeInOut(duration: 0.2), value: selectedSlug)
                         }
                         .id(category.slug)
                         .accessibilityValue(selectedSlug == category.slug ? "I zgjedhur" : "")
                         .accessibilityHint("Trokit për të filtruar lajmet")
                     }
                 }
-                .padding(.horizontal, 20)
+                .padding(.horizontal, LajmeTheme.feedHorizontalPadding)
+                .padding(.vertical, 4)
             }
             .onChange(of: selectedSlug) { _, newValue in
                 withAnimation {

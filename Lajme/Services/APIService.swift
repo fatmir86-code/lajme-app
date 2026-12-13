@@ -3,8 +3,18 @@ import Foundation
 final class APIService: Sendable {
     static let shared = APIService()
 
-    // TODO: Replace with your Supabase Edge Function URL
-    private let baseURL = "https://cgjqcjksdlzoheoyhmwg.supabase.co/functions/v1/api"
+    /// Debug builds can use a local fixture server or staging without touching production.
+    /// Release builds always use the production endpoint.
+    private let baseURL: String = {
+        #if DEBUG
+        if let override = ProcessInfo.processInfo.environment["LAJME_API_BASE_URL"],
+           let url = URL(string: override), ["http", "https"].contains(url.scheme ?? ""),
+           url.host != nil {
+            return override.trimmingCharacters(in: CharacterSet(charactersIn: "/"))
+        }
+        #endif
+        return "https://cgjqcjksdlzoheoyhmwg.supabase.co/functions/v1/api"
+    }()
     private let anonKey = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImNnanFjamtzZGx6b2hlb3lobXdnIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NzYwMjA2MzUsImV4cCI6MjA5MTU5NjYzNX0.7-HduY5YeJYDqrFeEZqvgM6uvw9TXmPf4Lkp-1jMcck"
 
     private let decoder: JSONDecoder = {
@@ -25,7 +35,7 @@ final class APIService: Sendable {
 
     // MARK: - Articles
 
-    func fetchArticles(category: String? = nil, country: String? = nil, page: Int = 1, perPage: Int = 20) async throws -> ArticlesResponse {
+    func fetchArticles(category: String? = nil, country: String? = nil, page: Int = 1, perPage: Int = 40) async throws -> ArticlesResponse {
         guard var components = URLComponents(string: baseURL + "/articles") else {
             throw APIError.invalidResponse
         }

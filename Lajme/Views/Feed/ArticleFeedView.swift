@@ -1,21 +1,25 @@
 import SwiftUI
 import SwiftData
-import SafariServices
 import StoreKit
 
 struct ArticleFeedView: View {
     @Environment(\.modelContext) private var modelContext
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.requestReview) private var requestReview
+    @Environment(\.colorScheme) private var colorScheme
     @AppStorage("articlesReadCount") private var articlesReadCount: Int = 0
     @AppStorage("lastReviewRequestVersion") private var lastReviewRequestVersion: String = ""
+    @AppStorage("appearanceMode") private var appearanceMode: Int = 0
+    @AppStorage("lastFeedSeenTimestamp") private var lastFeedSeenTimestamp: Double = 0
+    @AppStorage("dismissedMorningPrompt") private var dismissedMorningPrompt: Bool = false
     @State private var viewModel = ArticleFeedViewModel()
-    @State private var searchVM = SearchViewModel()
+    private let morningNotifications = MorningNotificationService.shared
     @State private var selectedArticleURL: IdentifiableURL?
     @State private var shareItem: ShareableArticle?
+    @State private var sourceComparisonArticle: Article?
     @State private var readIds: Set<String> = []
-    @State private var isSearching = false
-    @State private var showCountryPicker = false
+    @State private var showSettings = false
+    @State private var sourceCount: Int?
 
     @Query private var readArticles: [ReadArticle]
     @Query private var bookmarks: [BookmarkedArticle]
@@ -25,273 +29,268 @@ struct ArticleFeedView: View {
     var body: some View {
         NavigationStack {
             VStack(spacing: 0) {
-                // Search bar
-                if isSearching {
-                    HStack(spacing: 10) {
-                        Image(systemName: "magnifyingglass")
-                            .font(.system(size: 15))
-                            .foregroundStyle(Color(.tertiaryLabel))
+                // Compact header
+                headerBar
 
-                        TextField("Kërko lajme...", text: $searchVM.query)
-                            .font(.system(size: 15))
-                            .autocorrectionDisabled()
-                            .textInputAutocapitalization(.never)
-                            .submitLabel(.search)
-                            .onSubmit { searchVM.search() }
+                // Region filter pills
+                regionFilterPills
 
-                        Button {
-                            withAnimation(.easeInOut(duration: 0.2)) {
-                                isSearching = false
-                                searchVM.clear()
-                            }
-                        } label: {
-                            Text("Anulo")
-                                .font(.system(size: 15))
-                                .foregroundStyle(.primary)
-                        }
-                    }
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 10)
-                    .background(Color(.systemGray6))
-                    .clipShape(RoundedRectangle(cornerRadius: 12))
-                    .padding(.horizontal, 20)
-                    .padding(.vertical, 8)
-                    .transition(.move(edge: .top).combined(with: .opacity))
+                // Category tabs
+                CategoryTabView(
+                    categories: viewModel.categories,
+                    selectedSlug: $viewModel.selectedCategory
+                ) { slug in
+                    Task { await viewModel.selectCategory(slug) }
                 }
 
-                if !isSearching {
-                    CategoryTabView(
-                        categories: viewModel.categories,
-                        selectedSlug: $viewModel.selectedCategory
-                    ) { slug in
-                        Task { await viewModel.selectCategory(slug) }
-                    }
-                    .padding(.top, 4)
-
-                    Divider()
-                        .padding(.top, 4)
-                }
-
-                // Content
-                if isSearching {
-                    searchContent
-                } else {
-                    feedContent
-                }
+                // Feed content
+                feedContent
             }
             .background(Color.appBackground)
-            .toolbarBackground(Color.appBackground, for: .navigationBar)
-            .toolbarBackground(.visible, for: .navigationBar)
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .topBarLeading) {
-                    if !isSearching {
-                        Text("L")
-                            .font(.system(size: 22, weight: .bold, design: .serif))
-                            .foregroundStyle(.primary)
-                    }
-                }
-                ToolbarItem(placement: .principal) {
-                    if !isSearching {
-                        Button {
-                            showCountryPicker = true
-                        } label: {
-                            HStack(spacing: 5) {
-                                Text(CountryFilter.label(for: viewModel.selectedCountry))
-                                    .font(.system(size: 15, weight: .semibold, design: .serif))
-                                    .foregroundStyle(Color.primary)
-                                Image(systemName: "chevron.down")
-                                    .font(.system(size: 11, weight: .bold))
-                                    .foregroundStyle(Color(.secondaryLabel))
-                            }
-                            .padding(.horizontal, 14)
-                            .padding(.vertical, 6)
-                            .background(
-                                Capsule()
-                                    .fill(viewModel.selectedCountry == nil
-                                        ? Color(.systemGray6)
-                                        : Color.primary.opacity(0.08))
-                            )
-                            .overlay(
-                                Capsule()
-                                    .stroke(viewModel.selectedCountry == nil
-                                        ? Color.clear
-                                        : Color.primary.opacity(0.25), lineWidth: 1)
-                            )
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel("Burimet sipas vendit. Zgjedhur: \(CountryFilter.label(for: viewModel.selectedCountry))")
-                    }
-                }
-                ToolbarItem(placement: .topBarTrailing) {
-                    if !isSearching {
-                        HStack(spacing: 16) {
-                            Button {
-                                withAnimation(.easeInOut(duration: 0.2)) {
-                                    isSearching = true
-                                }
-                            } label: {
-                                Image(systemName: "magnifyingglass")
-                                    .font(.system(size: 15, weight: .medium))
-                                    .foregroundStyle(.primary)
-                            }
-
-                            NavigationLink {
-                                BookmarksView()
-                            } label: {
-                                Image(systemName: "bookmark")
-                                    .font(.system(size: 15, weight: .medium))
-                                    .foregroundStyle(.primary)
-                            }
-                            .accessibilityLabel("Të ruajtura")
-
-                            NavigationLink {
-                                SettingsView()
-                            } label: {
-                                Image(systemName: "gearshape")
-                                    .font(.system(size: 15, weight: .medium))
-                                    .foregroundStyle(.primary)
-                            }
-                        }
-                    }
-                }
-            }
             .sheet(item: $selectedArticleURL, onDismiss: maybeRequestReview) { item in
                 ArticleWebView(url: item.url)
             }
-            .confirmationDialog(
-                "Burimet sipas vendit",
-                isPresented: $showCountryPicker,
-                titleVisibility: .visible
-            ) {
-                ForEach(CountryFilter.options, id: \.label) { option in
-                    Button(CountryFilter.labelWithFlag(for: option.code)) {
-                        Task { await viewModel.selectCountry(option.code) }
-                    }
+            .sheet(item: $sourceComparisonArticle) { article in
+                SourceComparisonSheet(article: article) { url in
+                    selectedArticleURL = IdentifiableURL(url: url)
                 }
             }
             .sheet(item: $shareItem) { item in
                 ShareSheet(items: item.shareItems)
             }
+            .sheet(isPresented: $showSettings) {
+                NavigationStack {
+                    SettingsView()
+                }
+            }
             .task {
                 readIds = Set(readArticles.map(\.articleId))
                 purgeOldReadArticles()
-                // Articles are loaded by the scenePhase task below (which fires
-                // immediately on launch since the scene is already .active) —
-                // loading here as well would double the initial fetch.
+                await morningNotifications.setupProvisionalDefaultIfNeeded()
                 await viewModel.loadCategories()
+                if let count = try? await APIService.shared.fetchSources().sources.count, count > 0 {
+                    sourceCount = count
+                }
             }
             .task(id: scenePhase) {
-                // Auto-refresh loop: fires on every scenePhase change.
-                // When app goes to background, this task is cancelled.
-                // When app returns to foreground, a fresh task starts.
+                if scenePhase == .background {
+                    if !viewModel.articles.isEmpty {
+                        lastFeedSeenTimestamp = Date().timeIntervalSince1970
+                    }
+                    return
+                }
                 guard scenePhase == .active else { return }
-                // Initial load / immediate refresh on foreground
+                AnalyticsService.shared.track("appLaunch")
+                await morningNotifications.refreshAuthorizationStatus()
                 await viewModel.refresh()
-                // Then refresh every 120 seconds
+                if lastFeedSeenTimestamp == 0 && !viewModel.articles.isEmpty {
+                    lastFeedSeenTimestamp = Date().timeIntervalSince1970
+                }
                 while !Task.isCancelled {
                     try? await Task.sleep(for: .seconds(120))
                     guard !Task.isCancelled else { break }
                     await viewModel.refresh()
                 }
             }
-            .onChange(of: searchVM.query) { searchVM.search() }
-            .onOpenURL { incomingURL in
-                handleIncomingURL(incomingURL)
-            }
-            .onContinueUserActivity(NSUserActivityTypeBrowsingWeb) { userActivity in
-                if let webURL = userActivity.webpageURL {
-                    handleIncomingURL(webURL)
-                }
-            }
             .onChange(of: readArticles) {
                 readIds = Set(readArticles.map(\.articleId))
+            }
+            .onOpenURL { handleIncomingURL($0) }
+            .onContinueUserActivity(NSUserActivityTypeBrowsingWeb) { activity in
+                if let url = activity.webpageURL { handleIncomingURL(url) }
             }
         }
     }
 
-    // MARK: - Feed content
+    // MARK: - Header Bar
+
+    private var headerBar: some View {
+        HStack(alignment: .center, spacing: 12) {
+            // Typographic wordmark + pulse dot
+            HStack(spacing: 6) {
+                Text("LAJME")
+                    .font(.system(size: 22, weight: .black))
+                    .foregroundStyle(Color.textPrimary)
+
+                // Live pulse dot
+                Circle()
+                    .fill(Color.brandEmerald)
+                    .frame(width: 7, height: 7)
+
+                Text("\(sourceCount.map(String.init) ?? "40") burime")
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(Color.textSecondary)
+            }
+
+            Spacer()
+
+            // Direct Day/Night toggle
+            Button {
+                HapticManager.light()
+                withAnimation(.easeInOut(duration: 0.2)) {
+                    appearanceMode = isDarkMode ? 1 : 2
+                }
+            } label: {
+                Image(systemName: isDarkMode ? "sun.max.fill" : "moon.fill")
+                    .font(.system(size: 15, weight: .medium))
+                    .foregroundStyle(Color.textSecondary)
+                    .frame(width: 36, height: 36)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(isDarkMode ? "Kaloni në pamjen e ditës" : "Kaloni në pamjen e natës")
+
+            // Settings gear
+            Button {
+                showSettings = true
+            } label: {
+                Image(systemName: "gearshape")
+                    .font(.system(size: 15, weight: .medium))
+                    .foregroundStyle(Color.textSecondary)
+                    .frame(width: 36, height: 36)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+        }
+        .padding(.horizontal, LajmeTheme.feedHorizontalPadding)
+        .padding(.vertical, 8)
+    }
+
+    private var isDarkMode: Bool {
+        appearanceMode == 2 || (appearanceMode == 0 && colorScheme == .dark)
+    }
+
+    // MARK: - Region Filter Pills
+
+    private var regionFilterPills: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 8) {
+                ForEach(CountryFilter.options, id: \.label) { option in
+                    Button {
+                        AnalyticsService.shared.track("countryFiltered", params: ["country": option.code ?? "ALL"])
+                        Task { await viewModel.selectCountry(option.code) }
+                    } label: {
+                        Text(option.label)
+                            .font(.system(size: 12, weight: viewModel.selectedCountry == option.code ? .bold : .medium))
+                            .foregroundStyle(
+                                viewModel.selectedCountry == option.code
+                                    ? Color.brandEmerald
+                                    : Color.textSecondary
+                            )
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 6)
+                            .background(
+                                Capsule()
+                                    .fill(viewModel.selectedCountry == option.code
+                                          ? Color.brandEmerald.opacity(0.12)
+                                          : Color.secondarySurface)
+                            )
+                            .overlay(
+                                Capsule()
+                                    .stroke(viewModel.selectedCountry == option.code
+                                            ? Color.brandEmerald.opacity(0.3)
+                                            : Color.clear, lineWidth: 1)
+                            )
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .padding(.horizontal, LajmeTheme.feedHorizontalPadding)
+            .padding(.vertical, 4)
+        }
+    }
+
+    // MARK: - Feed Content
 
     @ViewBuilder
     private var feedContent: some View {
         if viewModel.isLoading && viewModel.articles.isEmpty {
             Spacer()
-            ProgressView().tint(.primary)
+            ProgressView().tint(Color.brandEmerald)
             Spacer()
         } else if let error = viewModel.error, viewModel.articles.isEmpty {
             Spacer()
-            VStack(spacing: 12) {
-                Image(systemName: "wifi.slash")
-                    .font(.system(size: 32))
-                    .foregroundStyle(Color(.tertiaryLabel))
-                    .accessibilityHidden(true)
-                Text(error)
-                    .font(.system(size: 14))
-                    .foregroundStyle(Color(.secondaryLabel))
-                    .multilineTextAlignment(.center)
-                Button("Provo përsëri") {
-                    Task { await viewModel.refresh() }
-                }
-                .font(.system(size: 14, weight: .semibold))
-                .foregroundStyle(.primary)
-            }
-            .padding(.horizontal, 40)
+            errorView(error)
             Spacer()
         } else if viewModel.articles.isEmpty && !viewModel.isLoading {
-            // No articles match the current category + country filter
             Spacer()
-            VStack(spacing: 8) {
-                Image(systemName: "newspaper")
-                    .font(.system(size: 28))
-                    .foregroundStyle(Color(.tertiaryLabel))
-                    .accessibilityHidden(true)
-                Text("Nuk ka lajme për këtë filtër")
-                    .font(.system(size: 15, weight: .semibold))
-                    .foregroundStyle(.primary)
-                Text("Provo të ndryshosh vendin ose kategorinë.")
-                    .font(.system(size: 13))
-                    .foregroundStyle(Color(.secondaryLabel))
-                    .multilineTextAlignment(.center)
-            }
-            .padding(.horizontal, 40)
+            emptyView
             Spacer()
         } else {
             ScrollView {
-                LazyVStack(spacing: 0) {
-                    ForEach(viewModel.articles) { article in
+                LazyVStack(spacing: 12) {
+                    let layout = viewModel.feedLayout
+
+                    // Progression pill: new articles since last visit
+                    if newArticlesCount > 0 {
+                        newArticlesBadge
+                    }
+
+                    // 1. Hero Article
+                    if let hero = layout.heroArticle {
+                        HeroArticleCardView(
+                            article: hero,
+                            isBookmarked: bookmarkedIds.contains(hero.id),
+                            onTap: {
+                                markAsRead(hero)
+                                openArticle(hero)
+                            },
+                            onShare: { shareItem = ShareableArticle(article: hero) },
+                            onToggleBookmark: {
+                                BookmarkService.shared.toggleBookmark(for: hero, in: modelContext)
+                            },
+                            onSourcesTap: { sourceComparisonArticle = hero }
+                        )
+                        .padding(.top, 4)
+                    }
+
+                    // Optional Morning Briefing upgrade prompt (shown after >= 2 reads until full alerts enabled)
+                    if morningNotifications.needsFullUpgrade && morningNotifications.authorizationStatus != .denied && !dismissedMorningPrompt && articlesReadCount >= 2 {
+                        morningBriefingPrompt
+                    }
+
+                    // 2. Feed Articles with Ecosystem card insertion
+                    ForEach(Array(layout.feedArticles.enumerated()), id: \.element.id) { index, article in
+                        // Insert ecosystem card after index 3
+                        if index == 3 {
+                            EcosystemCardView()
+                        }
+
                         Button {
                             markAsRead(article)
                             openArticle(article)
                         } label: {
-                            VStack(spacing: 0) {
-                                ArticleCardView(
-                                    article: article,
-                                    isRead: readIds.contains(article.id),
-                                    isBookmarked: bookmarkedIds.contains(article.id),
-                                    onShare: {
-                                        shareItem = ShareableArticle(article: article)
-                                    },
-                                    onToggleBookmark: {
-                                        BookmarkService.shared.toggleBookmark(for: article, in: modelContext)
-                                    },
-                                    onOpenRelated: { related in
-                                        openRelated(related, parentArticle: article)
-                                    }
-                                )
-                                Divider().padding(.horizontal, 20)
-                            }
+                            ArticleCardView(
+                                article: article,
+                                isRead: readIds.contains(article.id),
+                                isBookmarked: bookmarkedIds.contains(article.id),
+                                onShare: { shareItem = ShareableArticle(article: article) },
+                                onToggleBookmark: {
+                                    BookmarkService.shared.toggleBookmark(for: article, in: modelContext)
+                                },
+                                onOpenRelated: { related in
+                                    openRelated(related, parentArticle: article)
+                                }
+                            )
                         }
                         .buttonStyle(.plain)
+                        .padding(.horizontal, LajmeTheme.feedHorizontalPadding)
                         .onAppear {
-                            if article == viewModel.articles.last {
+                            if index == layout.feedArticles.count - 1 {
                                 Task { await viewModel.loadMore() }
                             }
                         }
                     }
 
+                    // Insert ecosystem if feed has <= 3 articles
+                    if layout.feedArticles.count <= 3 {
+                        EcosystemCardView()
+                    }
+
+                    // Loading more / retry
                     if viewModel.isLoadingMore {
                         ProgressView()
-                            .tint(.primary)
+                            .tint(Color.brandEmerald)
                             .padding(20)
                     } else if viewModel.loadMoreFailed {
                         Button {
@@ -299,12 +298,21 @@ struct ArticleFeedView: View {
                         } label: {
                             Label("Provo përsëri", systemImage: "arrow.clockwise")
                                 .font(.system(size: 14, weight: .semibold))
-                                .foregroundStyle(.primary)
+                                .foregroundStyle(Color.brandEmerald)
                                 .padding(16)
                         }
                         .buttonStyle(.plain)
+                    } else if viewModel.hasMore {
+                        Button("Shfaq më shumë") {
+                            Task { await viewModel.loadMore() }
+                        }
+                        .font(.body)
+                        .foregroundStyle(Color.brandEmerald)
+                        .frame(minHeight: 44)
+                        .padding()
                     }
                 }
+                .padding(.bottom, 20)
             }
             .refreshable {
                 await viewModel.refresh()
@@ -314,103 +322,160 @@ struct ArticleFeedView: View {
         }
     }
 
-    // MARK: - Search results
+    // MARK: - Error & Empty States
 
-    @ViewBuilder
-    private var searchContent: some View {
-        if searchVM.query.isEmpty {
-            Spacer()
-            VStack(spacing: 16) {
-                VStack(spacing: 8) {
-                    Image(systemName: "magnifyingglass")
-                        .font(.system(size: 28))
-                        .foregroundStyle(Color(.tertiaryLabel))
-                    Text("Shkruaj për të kërkuar lajme")
-                        .font(.system(size: 14))
-                        .foregroundStyle(Color(.secondaryLabel))
-                }
-
-                // Suggested searches so the empty state isn't a dead end
-                FlowLayout(spacing: 8) {
-                    ForEach(["Kosova", "Shqipëria", "Zgjedhjet", "Futboll", "Ekonomia", "Diaspora"], id: \.self) { term in
-                        Button {
-                            searchVM.query = term
-                            searchVM.search()
-                        } label: {
-                            Text(term)
-                                .font(.system(size: 13, weight: .medium))
-                                .foregroundStyle(.primary)
-                                .padding(.horizontal, 14)
-                                .padding(.vertical, 7)
-                                .background(Capsule().fill(Color(.systemGray6)))
-                        }
-                        .buttonStyle(.plain)
-                    }
-                }
-                .padding(.horizontal, 40)
+    private func errorView(_ error: String) -> some View {
+        VStack(spacing: 12) {
+            Image(systemName: "wifi.slash")
+                .font(.system(size: 32))
+                .foregroundStyle(Color.textSecondary.opacity(0.5))
+                .accessibilityHidden(true)
+            Text(error)
+                .font(.system(size: 14))
+                .foregroundStyle(Color.textSecondary)
+                .multilineTextAlignment(.center)
+            Button("Provo përsëri") {
+                Task { await viewModel.refresh() }
             }
-            Spacer()
-        } else if searchVM.isSearching {
-            Spacer()
-            ProgressView().tint(.primary)
-            Spacer()
-        } else if searchVM.hasSearched && searchVM.results.isEmpty {
-            Spacer()
-            VStack(spacing: 8) {
-                Text("Asnjë rezultat")
-                    .font(.system(size: 16, weight: .semibold))
-                Text("Nuk u gjetën lajme për \"\(searchVM.query)\"")
-                    .font(.system(size: 14))
-                    .foregroundStyle(Color(.secondaryLabel))
-            }
-            Spacer()
-        } else {
-            ScrollView {
-                LazyVStack(spacing: 0) {
-                    ForEach(searchVM.results) { article in
-                        VStack(spacing: 0) {
-                            ArticleCardView(
-                                article: article,
-                                isRead: readIds.contains(article.id),
-                                isBookmarked: bookmarkedIds.contains(article.id),
-                                onShare: {
-                                    shareItem = ShareableArticle(article: article)
-                                },
-                                onToggleBookmark: {
-                                    BookmarkService.shared.toggleBookmark(for: article, in: modelContext)
-                                }
-                            )
-                            Divider().padding(.horizontal, 20)
-                        }
-                        .onTapGesture {
-                            markAsRead(article)
-                            openArticle(article)
-                        }
-                    }
-                }
-            }
-            .scrollContentBackground(.hidden)
-            .background(Color.appBackground)
+            .font(.system(size: 14, weight: .semibold))
+            .foregroundStyle(Color.brandEmerald)
         }
+        .padding(.horizontal, 40)
+    }
+
+    private var emptyView: some View {
+        VStack(spacing: 8) {
+            Image(systemName: "newspaper")
+                .font(.system(size: 28))
+                .foregroundStyle(Color.textSecondary.opacity(0.5))
+                .accessibilityHidden(true)
+            Text("Nuk ka lajme për këtë filtër")
+                .font(.system(size: 15, weight: .semibold))
+                .foregroundStyle(Color.textPrimary)
+            Text("Provo të ndryshosh vendin ose kategorinë.")
+                .font(.system(size: 13))
+                .foregroundStyle(Color.textSecondary)
+                .multilineTextAlignment(.center)
+        }
+        .padding(.horizontal, 40)
     }
 
     // MARK: - Helpers
+
+    private var newArticlesCount: Int {
+        guard lastFeedSeenTimestamp > 0 else { return 0 }
+        let since = Date(timeIntervalSince1970: lastFeedSeenTimestamp)
+        return FeedRankingEngine.countNewArticles(viewModel.articles, since: since)
+    }
+
+    private var newArticlesBadge: some View {
+        Button {
+            HapticManager.light()
+            withAnimation(.easeInOut(duration: 0.25)) {
+                lastFeedSeenTimestamp = Date().timeIntervalSince1970
+            }
+        } label: {
+            HStack(spacing: 6) {
+                Circle()
+                    .fill(Color.brandEmerald)
+                    .frame(width: 6, height: 6)
+                Text("\(newArticlesCount > 12 ? "12+" : "\(newArticlesCount)") lajme të reja")
+                    .font(.system(size: 12, weight: .semibold))
+                Image(systemName: "checkmark")
+                    .font(.system(size: 10, weight: .bold))
+            }
+            .foregroundStyle(Color.brandEmerald)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 6)
+            .background(
+                Capsule()
+                    .fill(Color.brandEmerald.opacity(0.12))
+            )
+            .overlay(
+                Capsule()
+                    .stroke(Color.brandEmerald.opacity(0.25), lineWidth: 1)
+            )
+        }
+        .buttonStyle(.plain)
+        .padding(.top, 2)
+    }
+
+    private var morningBriefingPrompt: some View {
+        HStack(spacing: 10) {
+            Text("☀️")
+                .font(.system(size: 18))
+
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Përmbledhja e mëngjesit në 08:00")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(Color.textPrimary)
+                Text("Kryelajmet e ditës me një njoftim çdo mëngjes")
+                    .font(.system(size: 11))
+                    .foregroundStyle(Color.textSecondary)
+            }
+
+            Spacer(minLength: 4)
+
+            Button {
+                HapticManager.light()
+                Task {
+                    let enabled = await morningNotifications.enable(hour: 8, minute: 0)
+                    if enabled {
+                        AnalyticsService.shared.track("morningBriefingEnabled", params: ["hour": "8", "source": "feedPrompt"])
+                    }
+                    dismissedMorningPrompt = true
+                }
+            } label: {
+                Text("Aktivizo")
+                    .font(.system(size: 12, weight: .bold))
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 6)
+                    .background(Capsule().fill(Color.brandEmerald))
+            }
+            .buttonStyle(.plain)
+
+            Button {
+                withAnimation(.easeInOut(duration: 0.2)) {
+                    dismissedMorningPrompt = true
+                }
+            } label: {
+                Image(systemName: "xmark")
+                    .font(.system(size: 11, weight: .bold))
+                    .foregroundStyle(Color.textSecondary)
+                    .frame(width: 26, height: 26)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Mbyll")
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 12)
+        .background(
+            RoundedRectangle(cornerRadius: 14)
+                .fill(Color.cardSurface)
+                .overlay(
+                    RoundedRectangle(cornerRadius: 14)
+                        .stroke(Color.cardBorder, lineWidth: 1)
+                )
+        )
+        .padding(.horizontal, LajmeTheme.feedHorizontalPadding)
+    }
 
     private func openArticle(_ article: Article) {
         guard let url = URL(string: article.articleUrl),
               let scheme = url.scheme?.lowercased(),
               ["http", "https"].contains(scheme) else { return }
+        AnalyticsService.shared.track("articleOpened", params: [
+            "source": article.source?.name ?? "unknown",
+            "category": article.categorySlug ?? "aktuale"
+        ])
         selectedArticleURL = IdentifiableURL(url: url)
     }
 
-    /// Handles an incoming universal link of the form:
-    ///   https://fatmir86-code.github.io/a/?u=<article_url>&t=<title>&s=<source>
-    /// Opens the article URL in Safari. We deliberately open the source URL
-    /// (not the landing page) since the user is already in the app.
     private func handleIncomingURL(_ url: URL) {
         guard url.host == "fatmir86-code.github.io" else { return }
         guard url.path == "/a" || url.path == "/a/" || url.path.hasPrefix("/a/") else { return }
-
         let components = URLComponents(url: url, resolvingAgainstBaseURL: false)
         if let articleURLString = components?.queryItems?.first(where: { $0.name == "u" })?.value,
            let articleURL = URL(string: articleURLString),
@@ -441,9 +506,6 @@ struct ArticleFeedView: View {
         try? modelContext.delete(model: ReadArticle.self, where: predicate)
     }
 
-    /// Asks for a rating after the user closes an article — an engaged moment,
-    /// unlike app launch. At most once per app version; the system additionally
-    /// caps prompts at 3 per year, so repeated closes are harmless.
     private func maybeRequestReview() {
         articlesReadCount += 1
         let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0"
@@ -461,10 +523,6 @@ struct ShareableArticle: Identifiable {
     let id = UUID()
     let article: Article
 
-    /// Build a smart-link URL that:
-    /// - opens the article directly in Lajme if the recipient has the app installed
-    ///   (via iOS Universal Links — see apple-app-site-association on the domain)
-    /// - falls back to a minimal landing page (title + "Read" + "Download app") otherwise
     private var smartLink: URL {
         var components = URLComponents()
         components.scheme = "https"
@@ -479,7 +537,6 @@ struct ShareableArticle: Identifiable {
     }
 
     var shareItems: [Any] {
-        // One share item: the smart link. Title is included in a preview on iOS.
         let title = "\(article.title) — \(article.source?.name ?? "Lajme")"
         return [title, smartLink]
     }

@@ -28,4 +28,21 @@ extension Date {
             return Self.weekOldFormatter.string(from: self)
         }
     }
+
+    /// Compact relative time string for dense feed cards (e.g., "11m", "3h", "2d")
+    var timeAgoCompact: String {
+        let interval = Date().timeIntervalSince(self)
+
+        if interval < 60 {
+            return "Tani"
+        } else if interval < 3600 {
+            return "\(Int(interval / 60))m"
+        } else if interval < 86400 {
+            return "\(Int(interval / 3600))h"
+        } else if interval < 604800 {
+            return "\(Int(interval / 86400))d"
+        } else {
+            return Self.weekOldFormatter.string(from: self)
+        }
+    }
 }

@@ -1,6 +1,7 @@
 import SwiftUI
 
 struct ArticleCardView: View {
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     let article: Article
     var isRead: Bool = false
     var isBookmarked: Bool = false
@@ -8,164 +9,250 @@ struct ArticleCardView: View {
     var onToggleBookmark: (() -> Void)? = nil
     var onOpenRelated: ((RelatedSource) -> Void)? = nil
 
-    /// Filter HTTP image URLs to avoid silent ATS failures.
+    @State private var showRelatedDrawer = false
+
     private var httpsImageURL: URL? {
         guard let s = article.imageUrl, s.hasPrefix("https://") else { return nil }
         return URL(string: s)
     }
 
+    private var sourceCount: Int {
+        1 + (article.relatedSources?.count ?? 0)
+    }
+
+    private var regions: [String] {
+        FeedRankingEngine.regionsCovered(for: article)
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            // Source row: [E FUNDIT] NAME · CATEGORY · TIME             [share]
-            HStack(spacing: 4) {
-                if article.isBreaking {
-                    Text("E FUNDIT")
-                        .font(.system(size: 10, weight: .bold))
-                        .foregroundStyle(.white)
-                        .tracking(0.5)
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 2)
-                        .background(RoundedRectangle(cornerRadius: 4).fill(Color.red))
-                        .padding(.trailing, 4)
-                        .accessibilityLabel("Lajm i fundit")
-                }
+            let mainLayout = dynamicTypeSize.isAccessibilitySize
+                ? AnyLayout(VStackLayout(alignment: .leading, spacing: 12))
+                : AnyLayout(HStackLayout(alignment: .top, spacing: 14))
 
-                if let sourceName = article.source?.name, !sourceName.isEmpty {
-                    Text(sourceName.uppercased())
-                        .font(.system(size: 11, weight: .semibold))
-                        .foregroundStyle(Color(.secondaryLabel))
-                        .tracking(0.5)
-                        .accessibilityLabel(sourceName + ", " + (article.source?.country.map(countryName) ?? ""))
+            mainLayout {
+                // Left column: single clean meta row + headline + bottom actions
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack(spacing: 5) {
+                        if article.isBreaking {
+                            HStack(spacing: 4) {
+                                Circle()
+                                    .fill(Color.breakingRed)
+                                    .frame(width: 5, height: 5)
+                                Text("E FUNDIT")
+                                    .font(.system(size: 10.5, weight: .bold))
+                                    .foregroundStyle(Color.breakingRed)
+                            }
+                            .fixedSize()
+                            Text("·")
+                                .font(.system(size: 11, weight: .semibold))
+                                .foregroundStyle(Color.textSecondary)
+                        } else if let slug = article.categorySlug, slug != "aktuale" {
+                            Text(Category.displayName(for: slug).uppercased())
+                                .font(.system(size: 10.5, weight: .bold))
+                                .foregroundStyle(LajmeTheme.categoryColor(for: slug))
+                                .fixedSize()
+                            Text("·")
+                                .font(.system(size: 11, weight: .semibold))
+                                .foregroundStyle(Color.textSecondary)
+                        }
 
-                    if let slug = article.categorySlug {
+                        if let sourceName = article.source?.name, !sourceName.isEmpty {
+                            Text(sourceName.uppercased())
+                                .font(.system(size: 11, weight: .semibold))
+                                .foregroundStyle(Color.textSecondary)
+                                .lineLimit(1)
+                                .truncationMode(.tail)
+                        }
+
                         Text("·")
                             .font(.system(size: 11))
-                            .foregroundStyle(Color(.tertiaryLabel))
-                        Text(Category.displayName(for: slug).uppercased())
-                            .font(.system(size: 11, weight: .medium))
-                            .foregroundStyle(Color(.secondaryLabel))
-                            .tracking(0.5)
+                            .foregroundStyle(Color.textSecondary)
+
+                        Text(article.publishedAt.timeAgoCompact)
+                            .font(.system(size: 11))
+                            .foregroundStyle(Color.textSecondary)
+                            .fixedSize()
                     }
+                    .lineLimit(1)
 
-                    Text("·")
-                        .font(.system(size: 11))
-                        .foregroundStyle(Color(.tertiaryLabel))
-                }
+                    Text(article.title)
+                        .font(.system(size: 15.5, weight: isRead ? .regular : .bold))
+                        .foregroundStyle(Color.textPrimary)
+                        .opacity(isRead ? 0.62 : 1.0)
+                        .lineLimit(nil)
+                        .multilineTextAlignment(.leading)
+                        .lineSpacing(2.5)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .frame(maxWidth: .infinity, alignment: .leading)
 
-                Text(article.publishedAt.timeAgoAlbanian)
-                    .font(.system(size: 11))
-                    .foregroundStyle(Color(.tertiaryLabel))
+                    Spacer(minLength: 4)
 
-                Spacer()
+                    // Bottom-left action row: N burime + subtle region codes + Bookmark + Share
+                    HStack(spacing: 6) {
+                        if let related = article.relatedSources, !related.isEmpty {
+                            Button {
+                                withAnimation(.easeInOut(duration: 0.25)) {
+                                    showRelatedDrawer.toggle()
+                                }
+                            } label: {
+                                HStack(spacing: 4) {
+                                    Text("\(sourceCount) burime")
+                                        .font(.system(size: 12, weight: .semibold))
+                                        .lineLimit(1)
+                                    Image(systemName: showRelatedDrawer ? "chevron.up" : "chevron.down")
+                                        .font(.system(size: 9, weight: .bold))
+                                }
+                                .fixedSize()
+                                .foregroundStyle(Color.brandEmerald)
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 6)
+                                .background(
+                                    Capsule().fill(Color.brandEmerald.opacity(0.1))
+                                )
+                            }
+                            .buttonStyle(.plain)
+                        }
 
-                if let onToggleBookmark {
-                    Button {
-                        HapticManager.light()
-                        onToggleBookmark()
-                    } label: {
-                        Image(systemName: isBookmarked ? "bookmark.fill" : "bookmark")
-                            .font(.system(size: 14))
-                            .foregroundStyle(isBookmarked ? Color.primary : Color(.tertiaryLabel))
-                            .frame(width: 44, height: 44)
-                            .contentShape(Rectangle())
+                        if !regions.isEmpty {
+                            Text(regions.joined(separator: " · "))
+                                .font(.system(size: 10.5, weight: .semibold))
+                                .foregroundStyle(Color.textSecondary.opacity(0.85))
+                                .lineLimit(1)
+                                .fixedSize()
+                        }
+
+                        Spacer(minLength: 4)
+
+                        if let onToggleBookmark {
+                            Button {
+                                HapticManager.light()
+                                onToggleBookmark()
+                            } label: {
+                                Image(systemName: isBookmarked ? "bookmark.fill" : "bookmark")
+                                    .font(.system(size: 14))
+                                    .foregroundStyle(isBookmarked ? Color.brandEmerald : Color.textSecondary)
+                                    .frame(width: 30, height: 30)
+                                    .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel(isBookmarked ? "Hiq nga të ruajturat" : "Ruaj lajmin")
+                        }
+
+                        Button(action: onShare) {
+                            Image(systemName: "square.and.arrow.up")
+                                .font(.system(size: 13))
+                                .foregroundStyle(Color.textSecondary)
+                                .frame(width: 30, height: 30)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("Ndaj lajmin")
                     }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel(isBookmarked ? "Hiq nga të ruajturat" : "Ruaj lajmin")
                 }
+                .frame(
+                    maxWidth: .infinity,
+                    minHeight: (httpsImageURL != nil && !dynamicTypeSize.isAccessibilitySize) ? 112 : nil,
+                    alignment: .topLeading
+                )
 
-                Button {
-                    onShare()
-                } label: {
-                    Image(systemName: "square.and.arrow.up")
-                        .font(.system(size: 14))
-                        .foregroundStyle(Color(.tertiaryLabel))
-                        .frame(width: 44, height: 44)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("Ndaj lajmin")
-            }
-            .padding(.bottom, 6)
-
-            // Headline + optional thumbnail (image on the right)
-            HStack(alignment: .top, spacing: 12) {
-                Text(article.title)
-                    .font(.system(size: 17, weight: isRead ? .regular : .bold, design: .serif))
-                    .foregroundStyle(Color.primary)
-                    .lineLimit(4)
-                    .multilineTextAlignment(.leading)
-                    .lineSpacing(2)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .layoutPriority(1)
-
+                // Right column: larger 112x112 thumbnail aligned from card top to bottom actions
                 if let imageUrl = httpsImageURL {
-                    CachedAsyncImage(url: imageUrl)
-                        .frame(width: 84, height: 84)
-                        .clipShape(RoundedRectangle(cornerRadius: 6))
+                    Color.secondarySurface
+                        .frame(
+                            width: dynamicTypeSize.isAccessibilitySize ? nil : 112,
+                            height: dynamicTypeSize.isAccessibilitySize ? 180 : 112
+                        )
+                        .frame(maxWidth: dynamicTypeSize.isAccessibilitySize ? .infinity : 112)
+                        .overlay {
+                            CachedAsyncImage(url: imageUrl)
+                        }
+                        .opacity(isRead ? 0.72 : 1.0)
+                        .clipShape(RoundedRectangle(cornerRadius: 12))
                         .accessibilityHidden(true)
                 }
             }
-            .padding(.bottom, 8)
 
-            // Related sources with label "RAPORTUAR EDHE NGA"
-            if let related = article.relatedSources, !related.isEmpty {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("RAPORTUAR EDHE NGA")
-                        .font(.system(size: 10, weight: .semibold))
-                        .foregroundStyle(Color(.tertiaryLabel))
-                        .tracking(0.8)
+            // Full-width inline related sources drawer
+            if let related = article.relatedSources, !related.isEmpty, showRelatedDrawer {
+                VStack(spacing: 0) {
+                    ForEach(related) { source in
+                        Button {
+                            onOpenRelated?(source)
+                        } label: {
+                            HStack(spacing: 8) {
+                                Text(source.name)
+                                    .font(.system(size: 14, weight: .medium))
+                                    .foregroundStyle(Color.textPrimary)
+                                Spacer()
+                                Image(systemName: "chevron.right")
+                                    .font(.system(size: 11, weight: .semibold))
+                                    .foregroundStyle(Color.textSecondary)
+                            }
+                            .padding(.horizontal, 12)
+                            .padding(.vertical, 10)
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityHint("Hap artikullin nga \(source.name)")
 
-                    RelatedSourcesInlineView(sources: related, onTap: { source in
-                        onOpenRelated?(source)
-                    })
+                        if source.id != related.last?.id {
+                            Divider().padding(.leading, 12)
+                        }
+                    }
                 }
+                .background(
+                    RoundedRectangle(cornerRadius: 10)
+                        .fill(Color.secondarySurface)
+                )
+                .padding(.top, 10)
+                .transition(.opacity.combined(with: .move(edge: .top)))
             }
         }
-        .padding(.vertical, 10)
-        .padding(.horizontal, 20)
+        .padding(16)
+        .background(
+            RoundedRectangle(cornerRadius: LajmeTheme.cardCornerRadius)
+                .fill(Color.cardSurface)
+                .overlay(
+                    RoundedRectangle(cornerRadius: LajmeTheme.cardCornerRadius)
+                        .stroke(Color.cardBorder, lineWidth: 1)
+                )
+        )
         .contentShape(Rectangle())
         .accessibilityElement(children: .contain)
         .accessibilityHint("Trokit për të lexuar lajmin")
     }
 
-    private func countryName(_ code: String) -> String {
-        switch code {
-        case "XK": return "Kosovë"
-        case "AL": return "Shqipëri"
-        case "MK": return "Maqedoni"
-        case "CH", "DE", "AT", "BE", "FR", "IT", "SE", "NO", "DK", "GB", "US": return "Diaspora"
-        case "RS": return "Lugina e Preshevës"
-        default: return code
+    // MARK: - Badges
+
+    private func categoryPill(_ slug: String) -> some View {
+        Text(Category.displayName(for: slug))
+            .font(.system(size: 10, weight: .bold))
+            .foregroundStyle(.white)
+            .padding(.horizontal, 8)
+            .padding(.vertical, 3)
+            .background(
+                Capsule().fill(LajmeTheme.categoryColor(for: slug))
+            )
+    }
+
+    private var breakingPill: some View {
+        HStack(spacing: 3) {
+            Circle()
+                .fill(.white)
+                .frame(width: 5, height: 5)
+            Text("E FUNDIT")
+                .font(.system(size: 10, weight: .bold))
         }
+        .foregroundStyle(.white)
+        .padding(.horizontal, 8)
+        .padding(.vertical, 3)
+        .background(Capsule().fill(Color.breakingRed))
     }
 }
 
-// MARK: - Related sources — minimal inline format
+// MARK: - Flow Layout
 
-struct RelatedSourcesInlineView: View {
-    let sources: [RelatedSource]
-    let onTap: (RelatedSource) -> Void
-
-    var body: some View {
-        FlowLayout(spacing: 6) {
-            ForEach(Array(sources.enumerated()), id: \.element.id) { index, source in
-                Button {
-                    onTap(source)
-                } label: {
-                    // Include the separator as a prefix on all items except the first,
-                    // so it wraps with the source name rather than hanging on its own line.
-                    Text(index == 0 ? source.name : "· \(source.name)")
-                        .font(.system(size: 11, weight: .medium))
-                        .foregroundStyle(Color(.secondaryLabel))
-                }
-                .buttonStyle(.plain)
-                .accessibilityHint("Hap artikullin nga \(source.name)")
-            }
-        }
-    }
-}
-
-// A simple flow layout that wraps children to next line when out of width.
 struct FlowLayout: Layout {
     var spacing: CGFloat = 6
 
@@ -177,8 +264,8 @@ struct FlowLayout: Layout {
         var totalWidth: CGFloat = 0
 
         for subview in subviews {
-            let size = subview.sizeThatFits(.unspecified)
-            if x + size.width > maxWidth {
+            let size = subview.sizeThatFits(ProposedViewSize(width: maxWidth.isFinite ? maxWidth : nil, height: nil))
+            if x > 0 && x + size.width > maxWidth {
                 totalWidth = max(totalWidth, x - spacing)
                 x = 0
                 y += rowHeight + spacing
@@ -198,8 +285,8 @@ struct FlowLayout: Layout {
         var rowHeight: CGFloat = 0
 
         for subview in subviews {
-            let size = subview.sizeThatFits(.unspecified)
-            if x + size.width > bounds.minX + maxWidth {
+            let size = subview.sizeThatFits(ProposedViewSize(width: maxWidth.isFinite ? maxWidth : nil, height: nil))
+            if x > bounds.minX && x + size.width > bounds.minX + maxWidth {
                 x = bounds.minX
                 y += rowHeight + spacing
                 rowHeight = 0

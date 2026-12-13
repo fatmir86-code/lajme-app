@@ -3,7 +3,19 @@ import Foundation
 @MainActor
 @Observable
 final class ArticleFeedViewModel {
-    var articles: [Article] = []
+    private(set) var loadedArticles: [Article] = []
+
+    /// Computed feed layout using the ranking engine.
+    var feedLayout: FeedLayoutResult {
+        FeedRankingEngine.process(loadedArticles, isTopFeed: !loadedArticles.isEmpty)
+    }
+
+    /// Flat article list for compatibility (hero + consensus + feed).
+    var articles: [Article] {
+        let layout = feedLayout
+        return [layout.heroArticle].compactMap { $0 } + layout.consensusTopThree + layout.feedArticles
+    }
+
     var categories: [Category] = Category.defaults
     var selectedCategory: String = "aktuale"
     var selectedCountry: String? {
@@ -23,10 +35,8 @@ final class ArticleFeedViewModel {
     private let api = APIService.shared
 
     init() {
-        // Restore saved country filter (empty string = "all countries" = nil)
         let savedCountry = UserDefaults.standard.string(forKey: "lajme.selectedCountry") ?? ""
         self.selectedCountry = savedCountry.isEmpty ? nil : savedCountry
-        // Auto-refresh is owned by the view via .task(id: scenePhase) — no Timer here.
     }
 
     // MARK: - Data loading
@@ -46,9 +56,8 @@ final class ArticleFeedViewModel {
                 country: country,
                 page: 1
             )
-            // If user changed category/country mid-load, abandon this result
             guard selectedCategory == category, selectedCountry == country else { return }
-            articles = response.articles
+            loadedArticles = response.articles
             hasMore = response.hasMore ?? false
         } catch is CancellationError {
             // Ignore
@@ -76,15 +85,14 @@ final class ArticleFeedViewModel {
                 isLoadingMore = false
                 return
             }
-            let existingIds = Set(articles.map(\.id))
+            let existingIds = Set(loadedArticles.map(\.id))
             let newArticles = response.articles.filter { !existingIds.contains($0.id) }
-            articles.append(contentsOf: newArticles)
+            loadedArticles.append(contentsOf: newArticles)
             currentPage = nextPage
             hasMore = response.hasMore ?? false
         } catch is CancellationError {
             // Ignore
         } catch {
-            // Surface a retry affordance instead of silently looping on scroll
             loadMoreFailed = true
         }
 
